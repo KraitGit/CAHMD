@@ -1,0 +1,36 @@
+# Private workspace
+tmp/
+
+# Data, checkpoints and run outputs (created at runtime)
+datasets/
+checkpoints/
+outputs/
+*.pt
+*.pth
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.ipynb_checkpoints/
+
+# torch.compile / Triton caches
+torchinductor_*/
+.triton/
+**/.inductor-cache/
+
+# Logs
+*.log
+*.out
+*.err
+
+# Environment, editors and OS
+.env
+.venv/
+.cache/
+.vscode/
+.idea/
+*.swp
+*~
+.DS_Store
+Thumbs.db

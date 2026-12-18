@@ -1,0 +1,18 @@
+# Minimums: torch>=2.0 (scaled_dot_product_attention, torch.compile), hydra-core>=1.2 (version_base), torchmetrics>=1.0 (built-in LPIPS).
+torch>=2.0
+torchvision
+numpy
+pandas
+scipy
+scikit-learn
+matplotlib
+pillow
+hydra-core>=1.2
+omegaconf
+torchmetrics>=1.0
+torch-fidelity
+transformers
+huggingface-hub
+pyarrow
+openpyxl
+xlrd

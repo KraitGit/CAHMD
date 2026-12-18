@@ -1,0 +1,85 @@
+# CAHMD on joint image-report imputation (IU X-Ray: two chest views + findings/impression).
+#   torchrun --nproc_per_node=4 -m tasks.image_text.train
+#   torchrun --nproc_per_node=4 -m tasks.image_text.train data.text_mask=whole_word train.partition_text=group
+
+defaults:
+  - _self_
+  - override hydra/job_logging: none
+  - override hydra/hydra_logging: none
+
+seed: 0
+device: cuda          # cuda | cuda:<index> | cpu
+eval_only: false      # only impute and evaluate with the checkpoint in output_dir
+output_dir: outputs/image_text/iu_xray/${data.image_mask}${data.image_ratio}_${data.text_mask}${data.text_ratio}_split${data.split}_seed${seed}
+
+data:
+  root: datasets/iu_xray
+  image_mask: block   # block (one square, shared by both views) | mcar
+  image_ratio: 30     # missing pixels in percent
+  text_mask: mcar     # mcar (word pieces) | whole_word
+  text_ratio: 30      # missing report tokens in percent
+  split: 0            # index of the mask realization
+  batch_size: 256     # global batch size (split across GPUs)
+
+diffusion:
+  T: 50
+  alpha_schedule: cosine   # masking schedule: cosine | linear
+  alpha_min: 0.01
+  gamma_schedule: cosine   # latent noise schedule: cosine | linear
+  gamma_min: 0.001
+
+model:
+  patch_size: 16
+  train_clamp: none  # ste | hard | none. Sampling always clamps predictions to [-1, 1].
+  d_model: 768        # must equal the width of the text encoder
+  n_layers: 15
+  n_heads: 12
+  dropout: 0.1
+  freeze_text_encoder: true
+
+loss:
+  weighting: path     # path (time-dependent weight on the MSE) | unit
+  cont_weight: 50.0
+  disc_weight: 0.1
+  label_smoothing: 0.1
+  dimension_weighted: true   # weight the image / text terms by their number of coordinates
+
+train:
+  method: gating      # gating (observed-mask gating) | em (retrain on the model's own imputations)
+  partition_image: block    # square (one square of area 1 - alpha_bar_t) | block (randomized blocks) | coordinate
+  partition_text: coordinate   # coordinate (word pieces) | group (whole words)
+  max_block: 32       # block side B ~ U{1..max_block} when partition_image=block
+  rounds: 1
+  epochs: 2000        # cosine schedule length per round
+  stop_epoch: 1000    # evaluate and save at this epoch, null for the full schedule
+  lr: 0.0005
+  weight_decay: 0.02
+  grad_clip: 1.0
+  warmup_ratio: 0.05  # cosine schedule with linear warmup, per round
+  precision: bf16     # bf16 (autocast for training and sampling) | fp32
+  compile: false
+  checkpoint: true    # save output_dir/checkpoint.pt after every round
+  resume: true        # continue from output_dir/checkpoint.pt
+  logs_per_round: 10
+
+sampler:
+  num_samples: 1
+  batch_size: 128
+  order: confidence   # random | confidence (lowest latent residual first)
+  reveal_after: 0.2   # delayed unmasking: reveal only once t <= reveal_after * T
+
+eval:
+  fid: true
+  lpips: true
+  max_samples: 2048
+  batch_size: 128
+  chexbert_checkpoint: checkpoints/chexbert.pth   # CheX-F1 is skipped if the file is missing
+  num_figures: 10     # pairs in the qualitative figure (0 = none)
+  save_imputed: false # write the imputed images and tokens of the last round to output_dir
+
+hydra:
+  run:
+    dir: ${output_dir}
+  output_subdir: null
+  job:
+    chdir: false

@@ -1,0 +1,82 @@
+# CAHMD on image imputation.
+#   python -m tasks.image.train data.name=cifar10 data.mask=block train.partition=block
+#   python -m tasks.image.train data.name=cifar10 data.mask=mnar  train.partition=coordinate
+#   torchrun --nproc_per_node=4 -m tasks.image.train ...        (multi-GPU)
+
+defaults:
+  - _self_
+  - override hydra/job_logging: none
+  - override hydra/hydra_logging: none
+
+seed: 0
+device: cuda          # cuda | cuda:<index> | cpu
+eval_only: false      # only impute and evaluate with the checkpoint in output_dir
+output_dir: outputs/image/${data.name}/${data.mask}_rate${data.ratio}_split${data.split}_seed${seed}
+
+data:
+  name: cifar10       # fmnist | cifar10 | celeba | tiny_imagenet
+  root: datasets/image
+  mask: block         # block (one square) | mnar (bright pixels go missing) | mcar
+  ratio: 30           # missing rate in percent (block, mcar)
+  mnar_slope: 7.0     # P(missing | x) = sigmoid(slope * (x - offset)), x in [0, 1]
+  mnar_offset: 0.6
+  split: 0            # index of the mask realization
+  batch_size: 256     # global batch size (split across GPUs)
+
+diffusion:
+  T: 50
+  alpha_schedule: cosine   # masking schedule: cosine | linear
+  alpha_min: 0.01
+  gamma_schedule: cosine   # latent noise schedule: cosine | linear
+  gamma_min: 0.001
+
+model:
+  patch_size: 4
+  train_clamp: ste   # ste | hard | none. Sampling always clamps predictions to [-1, 1].
+  d_model: 256
+  n_layers: 8
+  n_heads: 8
+  dropout: 0.0
+
+loss:
+  weighting: path     # path (time-dependent weight on the MSE) | unit
+  cont_weight: 1.0
+
+train:
+  method: gating      # gating (observed-mask gating) | em (retrain on the model's own imputations)
+  partition: block    # block (randomized blocks, for block missingness) | coordinate (pixel-wise, for mnar / mcar) | square
+  max_block: 8        # block side B ~ U{1..max_block}
+  rounds: 1
+  epochs: 2000        # cosine schedule length per round
+  stop_epoch: 1000    # evaluate and save at this epoch, null for the full schedule
+  lr: 0.001
+  weight_decay: 0.0
+  grad_clip: 1.0
+  warmup_ratio: 0.05  # cosine schedule with linear warmup, per round
+  precision: bf16     # bf16 (autocast for training and sampling) | fp32
+  compile: true
+  checkpoint: true    # save output_dir/checkpoint.pt after every round
+  resume: true        # continue from output_dir/checkpoint.pt
+  logs_per_round: 10
+
+sampler:
+  num_samples: 1
+  batch_size: 512
+  order: random       # random | confidence (lowest latent residual first)
+  reveal_after: 0.2   # delayed unmasking: reveal only once t <= reveal_after * T
+
+eval:
+  fid: true
+  lpips: true
+  perceptual_every_round: false   # FID / LPIPS after every round instead of only the last
+  max_samples: 50000
+  batch_size: 256
+  num_figures: 20     # images in the qualitative figure (0 = none)
+  save_imputed: false # write the imputed images of the last round to output_dir
+
+hydra:
+  run:
+    dir: ${output_dir}
+  output_subdir: null
+  job:
+    chdir: false
